@@ -106,7 +106,7 @@ check("box z after add", abs(bpy.data.objects["Box"].location.z - 1.0) < 1e-4 or
 check("bevel added", "Bevel" in [m.type.capitalize() for m in bpy.data.objects["Box"].modifiers] or any(m.type == "BEVEL" for m in bpy.data.objects["Box"].modifiers))
 check("fps", bpy.context.scene.render.fps == 24)
 info = ok([("object_info", {"name": "Box"})], "object_info")["sonuc"]["sonuclar"][0]["sonuc"]
-check("keyframes listed", info.get("keyframes") == [1, 60] or info.get("animated") is True, info)
+check("keyframes listed", info.get("keyframes") == [1, 60], info)
 
 # Errors the agent can fix are not "unexpected"
 r = run([("transform", {"name": "Nope", "location": [0, 0, 0]})])
@@ -154,6 +154,21 @@ bpy.data.objects["Monkey"].select_set(True)
 bpy.ops.export_scene.gltf(filepath=gltf_path, use_selection=True)
 r = ok([("import_media", {"source": gltf_path, "name": "Imported", "height": 1.5, "location": [4, 4, 0]})], "import glb model")
 check("model roots", r["sonuc"]["sonuclar"][0]["sonuc"]["kind"] == "model", r)
+# Audio into an empty sequencer (5.x: no SequenceEditor.sequences; empty "strips" is falsy)
+import wave  # noqa: E402
+wav_path = os.path.join(tempfile.gettempdir(), "klakix_test.wav")
+with wave.open(wav_path, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(16000)
+    w.writeframes(b"\x00\x00" * 16000)
+if bpy.context.scene.sequence_editor:
+    bpy.context.scene.sequence_editor_clear()
+r = ok([("import_media", {"source": wav_path, "name": "Music"})], "import audio (empty sequencer)")
+s = r["sonuc"]["sonuclar"][0]["sonuc"]
+check("audio strip", s["kind"] == "audio" and s["frames"][1] is not None and s["frames"][1] > s["frames"][0], s)
+r = ok([("import_media", {"source": wav_path, "name": "Music2", "frame_start": 30})], "import second audio")
+check("second audio strip", r["sonuc"]["sonuclar"][0]["sonuc"]["frames"][0] == 30, r)
 
 # Delete
 ok([("delete_objects", {"names": ["Target"]})], "delete")

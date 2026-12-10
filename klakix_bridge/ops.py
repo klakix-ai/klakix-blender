@@ -301,11 +301,8 @@ def object_info(args):
     if o.type == "MESH":
         d["mesh"] = {"vertices": len(o.data.vertices), "faces": len(o.data.polygons)}
     if o.animation_data and o.animation_data.action:
-        fc = getattr(o.animation_data.action, "fcurves", None)
-        if fc is not None:
-            d["keyframes"] = sorted({int(k.co[0]) for f in fc for k in f.keyframe_points})[:100]
-        else:
-            d["animated"] = True
+        d["keyframes"] = sorted({int(round(k.co[0])) for f in _fcurves(o.animation_data.action) for k in f.keyframe_points})[:100]
+        d["animated"] = True
     d["children"] = [c.name for c in o.children][:50]
     if o.type == "FONT":
         d["text"] = o.data.body
@@ -676,16 +673,21 @@ def keyframe(args):
     return {"object": o.name, "frame": frame, "keyed": keyed}
 
 
-def _keyframe_points(action, frame):
+def _fcurves(action):
     curves = getattr(action, "fcurves", None)
-    if curves is None:
-        # Blender 5 layered actions
-        curves = []
-        for layer in getattr(action, "layers", []):
-            for strip in layer.strips:
-                for bag in getattr(strip, "channelbags", []):
-                    curves.extend(bag.fcurves)
-    for fc in curves:
+    if curves is not None:
+        return list(curves)
+    # Blender 5 layered actions
+    curves = []
+    for layer in getattr(action, "layers", []):
+        for strip in layer.strips:
+            for bag in getattr(strip, "channelbags", []):
+                curves.extend(bag.fcurves)
+    return curves
+
+
+def _keyframe_points(action, frame):
+    for fc in _fcurves(action):
         for kp in fc.keyframe_points:
             if int(round(kp.co[0])) == frame:
                 yield kp
@@ -990,9 +992,17 @@ def import_media(args):
         sc = scene()
         if not sc.sequence_editor:
             sc.sequence_editor_create()
-        seqs = getattr(sc.sequence_editor, "strips", None) or sc.sequence_editor.sequences
+        # 4.4+ "strips", older "sequences" (removed in 5.0). An empty collection is falsy: test with hasattr
+        se = sc.sequence_editor
+        seqs = se.strips if hasattr(se, "strips") else se.sequences
         s = seqs.new_sound(name, path, channel=1, frame_start=int(args.get("frame_start") or sc.frame_start))
-        return {"kind": "audio", "strip": s.name, "frames": [s.frame_final_start, s.frame_final_end]}
+        start = getattr(s, "frame_final_start", None)
+        if start is None:
+            start = getattr(s, "left_handle", s.frame_start)
+        end = getattr(s, "frame_final_end", None)
+        if end is None:
+            end = getattr(s, "right_handle", None)
+        return {"kind": "audio", "strip": s.name, "frames": [int(start), int(end) if end is not None else None]}
     if ext in MODEL_EXT:
         new = _import_model(path)
         roots = [o for o in new if o.parent is None or o.parent not in new]
